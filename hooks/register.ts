@@ -74,19 +74,27 @@ async function ioOf($: EngineInterface): Promise<Io> {
   }
 }
 
-/** Cleanup's view of the engine: the data root, listed by $.fs, removed with rm. */
+/** Cleanup's view of the engine: the data root, listed by $.fs, removed with one rm. */
 async function cleanupIoOf($: EngineInterface): Promise<CleanupIo> {
   const root = `${(await $.env.get('HOME')) ?? '.'}/.claude/blackhole`
   return {
     root,
     current: await $.session.id(),
     list: path => $.fs.list(path),
-    remove: async path => {
-      // Only a directory directly under the root, whatever the caller passed.
-      const name = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : ''
-      if (!name || name.includes('/') || name.startsWith('.')) throw new Error(`refusing to remove ${path}`)
-      const r = await $.process.run(['rm', '-rf', '--', path])
-      if (r.exitCode !== 0) throw new Error(`rm ${path}: ${r.stderr.trim()}`)
+    remove: async paths => {
+      // Only directories directly under the root, whatever the caller passed.
+      for (const path of paths) {
+        const name = path.startsWith(`${root}/`) ? path.slice(root.length + 1) : ''
+        if (!name || name.includes('/') || name.startsWith('.')) throw new Error(`refusing to remove ${path}`)
+      }
+      // A shell guard (ikesu's guard, ai_guard) asks before a delete and wants
+      // the reason in Japanese; one rm for all paths asks once. The long
+      // timeout leaves time to answer that confirmation.
+      const r = await $.process.run(['rm', '-rf', '--', ...paths], {
+        env: { AI_GUARD_REQUEST_REASON: `blackhole が圧縮のあとに、しばらく使っていない会話の記録フォルダ（${paths.length}個）を消すため` },
+        timeoutMs: 600_000,
+      })
+      if (r.exitCode !== 0) throw new Error(`rm ${paths.join(' ')}: ${r.stderr.trim()}`)
     },
     now: () => $.clock.now(),
   }
