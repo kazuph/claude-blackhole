@@ -551,6 +551,7 @@ describe('cleanup', () => {
   /** Session directories as `{ id: newest file's age in days }`, plus what was removed. */
   const engine = (on: On, ages: Record<string, number>, settings: Record<string, unknown> = {}) => {
     const removed: string[] = []
+    const inits: unknown[] = []
     const clock = mock.clock(on, { now: NOW })
     mock.env(on, { HOME: '/home/u' })
     on('session.id', () => ({ value: ID(1) }))
@@ -564,6 +565,7 @@ describe('cleanup', () => {
     })
     on('process.run', (_$, e) => {
       removed.push(e.argv.join(' '))
+      inits.push(e.init)
       return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     })
     on('ui.toast', () => ({ value: undefined }))
@@ -572,7 +574,7 @@ describe('cleanup', () => {
     on('fs.write', () => ({ value: undefined }))
     on('session.cwd', () => ({ value: CWD }))
     on('session.messages', () => ({ value: [...SESSION] }))
-    return { removed, clock }
+    return { removed, inits, clock }
   }
 
   test('retention follows cleanupPeriodDays, else 30 days', () => {
@@ -601,11 +603,29 @@ describe('cleanup', () => {
   })
 
   test('a compaction removes idle sessions after it is done', async ($, on) => {
-    const { removed, clock } = engine(on, { [ID(2)]: 40, [ID(3)]: 2 }, { cleanupPeriodDays: 30 })
+    const { removed, inits, clock } = engine(on, { [ID(2)]: 40, [ID(3)]: 2 }, { cleanupPeriodDays: 30 })
     await $.session.compact({ trigger: 'manual', messages: SESSION })
     expect(removed).toEqual([])
     await clock.settle()
     expect(removed).toEqual([`rm -rf -- ${ROOT}/${ID(2)}`])
+    // A shell guard asks before a delete; the reason is Japanese, and there is time to answer.
+    expect(inits).toEqual([
+      { env: { AI_GUARD_REQUEST_REASON: 'blackhole が圧縮のあとに、しばらく使っていない会話の記録フォルダ（1個）を消すため' }, timeoutMs: 600_000 },
+    ])
+  })
+
+  test('every idle session goes in one rm, so a confirmation is asked once', async ($, on) => {
+    const { removed, clock } = engine(on, { [ID(2)]: 40, [ID(3)]: 50, [ID(4)]: 2 }, { cleanupPeriodDays: 30 })
+    await $.session.compact({ trigger: 'manual', messages: SESSION })
+    await clock.settle()
+    expect(removed).toEqual([`rm -rf -- ${ROOT}/${ID(3)} ${ROOT}/${ID(2)}`])
+  })
+
+  test('no idle session runs no rm', async ($, on) => {
+    const { removed, clock } = engine(on, { [ID(2)]: 2 }, { cleanupPeriodDays: 30 })
+    await $.session.compact({ trigger: 'manual', messages: SESSION })
+    await clock.settle()
+    expect(removed).toEqual([])
   })
 
   test('/blackhole cleanup reports what it removed', async ($, on) => {

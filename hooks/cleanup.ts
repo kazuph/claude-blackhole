@@ -10,7 +10,8 @@ export type CleanupIo = {
   /** The running session's id, never removed. */
   current: string
   list: (path: string) => Promise<readonly { name: string; kind: 'file' | 'dir' | 'other'; mtimeMs: number }[]>
-  remove: (path: string) => Promise<void>
+  /** Removes every path in one go, so a confirmation is asked once, not per directory. */
+  remove: (paths: readonly string[]) => Promise<void>
   now: () => Promise<number>
 }
 
@@ -38,12 +39,9 @@ export const staleSessions = async (io: CleanupIo, days: number): Promise<string
   return stale.sort((a, z) => a.newest - z.newest).map(s => s.path)
 }
 
-/** Remove the stale session directories; resolves the paths removed. */
+/** Remove the stale session directories in one call; resolves the paths removed. */
 export const cleanup = async (io: CleanupIo, days: number): Promise<string[]> => {
-  const removed: string[] = []
-  for (const path of await staleSessions(io, days)) {
-    await io.remove(path)
-    removed.push(path)
-  }
-  return removed
+  const stale = await staleSessions(io, days)
+  if (stale.length > 0) await io.remove(stale)
+  return stale
 }
